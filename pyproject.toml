@@ -1,0 +1,10 @@
+[project]
+name = "marker-servo"
+version = "0.1.0"
+description = "Marker-based visual servoing: ArUco pose, Kalman filter, PBVS, damped least-squares IK, dual-arm sync"
+requires-python = ">=3.8"
+dependencies = ["numpy", "opencv-contrib-python"]
+license = { text = "MIT" }
+
+[tool.setuptools]
+packages = ["marker_servo"]
