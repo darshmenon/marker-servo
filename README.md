@@ -39,3 +39,10 @@ pytest tests
 Used in simulation with two UR3 arms: both tool tips reach their markers within 1 mm in XY and about 8 mm in height. Grasping and lifting an object with both hands is not yet reliable. The ROS 2 nodes that wrap these modules live in the [UR3 pick and place](https://github.com/darshmenon/UR3_ROS2_PICK_AND_PLACE) repository.
 
 MIT licence.
+
+## Tested on
+
+Only what was actually run (dates are when):
+- 2026-12-19: the unit tests (`python3 -m pytest -q`), 21 pass, Python 3.10 on Ubuntu 22.04, no ROS simulation. Results described elsewhere in this README were produced by the author earlier and were not rerun on this date.
+- 2026-12-20: `cv2.aruco` detection (the same dictionary `marker_pose` uses, `DICT_4X4_50`) on 41 frames sampled from the saved Gazebo video `assets/dual_marker_servo.mp4` of UR3_ROS2_PICK_AND_PLACE: markers 0 and 1 found in all 41. Pose accuracy was not measured (camera intrinsics not used). `ur3_kinematics.tcp_position` matched ctrlbench's DH forward kinematics on 199 saved poses, but both use the same DH table, so that is a consistency check only.
+
