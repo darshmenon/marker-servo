@@ -190,3 +190,71 @@ def test_descent_with_orientation_hold_stays_vertical():
         q = q + arm.step(q) * 0.05
     tilt = np.degrees(np.arccos(np.clip(-(R @ k.fk(q)[:3, :3])[2, 2], -1, 1)))
     assert np.linalg.norm(arm.error(q)) < 6e-3 and tilt < 2.0
+
+
+K_ = np.array([[600.0, 0, 320], [0, 600, 240], [0, 0, 1]])
+
+
+def _oblique_corners(angle_deg, dist=1.0, noise=0.0, seed=1):
+    from marker_servo.marker_pose import _square_corners
+    obj = _square_corners(0.1)
+    rvec, tvec = np.array([0.0, np.deg2rad(angle_deg), 0.0]), np.array([0.0, 0.0, dist])
+    c, _ = cv2.projectPoints(obj, rvec, tvec, K_, np.zeros(5))
+    return obj, c.reshape(4, 2) + np.random.default_rng(seed).normal(0, noise, (4, 2)), rvec, tvec
+
+
+def test_two_solutions_and_consistent_pick_avoids_flip():
+    from marker_servo.marker_pose import ambiguity_ratio, pick_consistent, solve_both, rvec_to_matrix
+    obj, corners, rvec, tvec = _oblique_corners(40, noise=0.0)
+    sols = solve_both(obj, corners, K_, np.zeros(5))
+    assert len(sols) == 2 and sols[0][2] <= sols[1][2] and 0.0 <= ambiguity_ratio(sols) <= 1.0
+    # previous pose = truth; the pick must be the solution near truth even if the other has lower error
+    r, t = pick_consistent(sols[::-1], rvec)
+    assert np.linalg.norm(rvec_to_matrix(r) - rvec_to_matrix(rvec)) < 0.2
+    # face-on with noise: the two solutions are nearly equally good
+    obj, corners, rvec, tvec = _oblique_corners(3, dist=2.0, noise=1.5)
+    assert ambiguity_ratio(solve_both(obj, corners, K_, np.zeros(5))) > 0.3
+
+
+def test_kalman_gate_rejects_single_flipped_measurement_and_keeps_track():
+    from marker_servo.kalman import PositionKalman
+    kf = PositionKalman(meas_std=0.005, gate=4.0, static=True)
+    for _ in range(20):
+        kf.predict(0.05)
+        assert kf.update([0.30, 0.10, 0.05])
+    kf.predict(0.05)
+    assert not kf.update([0.30, 0.10, 0.25])          # a pose flip that moves the estimate 20 cm in height
+    assert np.allclose(kf.position, [0.30, 0.10, 0.05], atol=1e-3)
+    kf.predict(0.05)
+    assert kf.update([0.301, 0.10, 0.051])             # track is still alive
+
+
+def test_noise_bench_zero_noise_has_no_bias_and_noise_grows_error():
+    from marker_servo.noise_bench import pose_error_vs_noise
+    rvec, tvec = np.array([0.0, np.deg2rad(20), 0.0]), np.array([0.0, 0.0, 0.6])
+    z = pose_error_vs_noise(K_, rvec, tvec, 0.1, 0.0, trials=5)
+    n = pose_error_vs_noise(K_, rvec, tvec, 0.1, 1.0, trials=100)
+    assert max(abs(x) for x in z["bias"]) < 1e-6 and max(z["std"]) < 1e-6
+    assert n["std"][2] > 1e-4
+
+
+def _marker_image(angle_deg):
+    # render the marker with a real perspective warp so detection sees an oblique view
+    marker = cv2.aruco.generateImageMarker(cv2.aruco.getPredefinedDictionary(cv2.aruco.DICT_4X4_50), 7, 200)
+    marker = cv2.copyMakeBorder(marker, 40, 40, 40, 40, cv2.BORDER_CONSTANT, value=255)
+    h = marker.shape[0]
+    src = np.float32([[0, 0], [h, 0], [h, h], [0, h]])
+    k = np.cos(np.deg2rad(angle_deg))
+    dst = np.float32([[320 - 60 * k, 240 - 60 + 8 * (1 - k)], [320 + 60 * k, 240 - 60], [320 + 60 * k, 240 + 60], [320 - 60 * k, 240 + 60 - 8 * (1 - k)]])
+    return cv2.warpPerspective(marker, cv2.getPerspectiveTransform(src, dst), (640, 480), borderValue=255)
+
+
+def test_detect_with_prev_pose_and_ambiguity_gate_still_works():
+    img = _marker_image(35)
+    base = detect_marker_poses(img, K_, np.zeros(5), 0.1)
+    assert 7 in base
+    again = detect_marker_poses(img, K_, np.zeros(5), 0.1, prev_poses=base)
+    assert 7 in again and np.allclose(again[7][1], base[7][1], atol=0.05)
+    # a prior pose is respected: both solutions are real candidates, the one nearest the prior is returned
+    assert np.linalg.norm(rvec_to_matrix(again[7][0]) - rvec_to_matrix(base[7][0])) < 0.3
+    assert 7 not in detect_marker_poses(img, K_, np.zeros(5), 0.1, max_ambiguity=0.0)   # ratio is always above 0
